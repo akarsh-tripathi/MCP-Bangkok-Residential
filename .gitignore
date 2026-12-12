@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.vercel/
+.DS_Store
+*.log
+# private: assignment brief and local agent config
+BRIEF.md
+.claude/
