@@ -5,8 +5,8 @@ import { TerraDraw, TerraDrawPolygonMode, TerraDrawSelectMode } from 'terra-draw
 import { TerraDrawMapLibreGLAdapter } from 'terra-draw-maplibre-gl-adapter';
 import { ThreeLayer } from './threeLayer';
 import { envelopeMesh, type Analysis } from '../core/engine';
-import { type LngLat, type MultiPoly, type Projection, makeProjection, len, sub, pointInRing } from '../core/geo';
-import { useStore } from '../store';
+import { type LngLat, type MultiPoly, type Projection, type Ring, makeProjection, len, sub, pointInRing, cleanRing, ringToMp, union, intersect, mpArea } from '../core/geo';
+import { useStore, siteWarningText } from '../store';
 import { detectRoad } from './roads';
 
 const STYLE = 'https://tiles.openfreemap.org/styles/liberty';
@@ -102,13 +102,56 @@ export function MapView({ analysis }: { analysis: Analysis }) {
         edgeDrag = { i, start: e.point, ring: useStore.getState().ring, moved: false };
       });
       let edgeRaf = 0;
+      const tip = document.createElement('div');
+      tip.className = 'map-tip';
+      map.getContainer().appendChild(tip);
+      const showTip = (pt: maplibregl.Point | null, html = '') => {
+        if (!pt || !html) { tip.style.display = 'none'; return; }
+        tip.innerHTML = html;
+        tip.style.display = 'block';
+        const W = map.getContainer().clientWidth;
+        const x = pt.x + 16 + tip.offsetWidth > W ? pt.x - 12 - tip.offsetWidth : pt.x + 16;
+        tip.style.transform = `translate(${x}px, ${pt.y + 18}px)`;
+      };
+      const setCursor = (c: string) => { map.getCanvas().style.cursor = c; };
+      map.getCanvas().addEventListener('mouseleave', () => showTip(null));
       map.on('mousemove', (e) => {
         if (!edgeDrag) {
-          const f = !useStore.getState().drawing && map.queryRenderedFeatures(e.point, { layers: ['edges-hit'] })[0];
-          const i = f ? f.properties?.i : undefined;
-          map.getCanvas().style.cursor = typeof i === 'number' ? (nearVertex(e.point, i) ? '' : 'move') : '';
+          const st = useStore.getState();
+          if (st.drawing) {
+            setCursor('crosshair');
+            showTip(e.point, '<b>Drawing the plot</b>Click to place each corner.<br>Click the first corner to close it.');
+            return;
+          }
+          if (e.originalEvent.buttons & 1) { setCursor('grabbing'); showTip(null); return; } // corner drag / pan in progress
+          const r = st.ring, n = r.length;
+          const pts = r.map((v) => map.project(v));
+          const corner = pts.findIndex((p) => p.dist(e.point) < 14);
+          if (corner >= 0) {
+            setCursor('pointer');
+            showTip(e.point, `<b>Corner ${corner + 1}</b>Drag to move it.<br>Right-click to delete it.`);
+            return;
+          }
+          const mid = pts.findIndex((p, i) => p.add(pts[(i + 1) % n]).div(2).dist(e.point) < 10);
+          if (mid >= 0) {
+            setCursor('pointer');
+            showTip(e.point, `<b>Add a corner</b>Click or drag the orange dot to split edge ${mid + 1}.`);
+            return;
+          }
+          const f = map.queryRenderedFeatures(e.point, { layers: ['edges-hit'] })[0];
+          const i = f?.properties?.i;
+          if (typeof i === 'number') {
+            setCursor('pointer');
+            const road = i === st.roadEdge;
+            showTip(e.point, `<b>Edge ${i + 1}${road ? ' · road side' : ''}</b>Drag to push it in or out.<br>${road ? 'This edge faces the road.' : 'Click to make it the road side.'}`);
+            return;
+          }
+          setCursor('');
+          showTip(null);
           return;
         }
+        setCursor('grabbing');
+        showTip(null);
         if (e.point.dist(edgeDrag.start) > 3) edgeDrag.moved = true;
         if (!edgeDrag.moved) return;
         const next = pushEdge(edgeDrag.ring, edgeDrag.i, map.unproject(edgeDrag.start), e.lngLat);
@@ -146,10 +189,12 @@ export function MapView({ analysis }: { analysis: Analysis }) {
         adapter: new TerraDrawMapLibreGLAdapter({ map }),
         modes: [
           new TerraDrawPolygonMode({
+            cursors: { start: 'crosshair', close: 'pointer' },
             styles: { fillColor: '#e8590c', fillOpacity: 0.12, outlineColor: '#e8590c', outlineWidth: 2, closingPointColor: '#e8590c' },
           }),
           new TerraDrawSelectMode({
             pointerDistance: 18,
+            cursors: { pointerOver: 'pointer', dragStart: 'grabbing', dragEnd: 'pointer', insertMidpoint: 'pointer' },
             flags: {
               polygon: { feature: { draggable: false, coordinates: { midpoints: true, draggable: true, deletable: true } } },
             },
@@ -280,7 +325,28 @@ export function MapView({ analysis }: { analysis: Analysis }) {
     hideBuildingsInPlot(map, ring);
   }, [ready, analysis, ring, roadEdge, design, showEnvelope]);
 
-  return <div ref={el} className="map" />;
+  return (
+    <div className="map">
+      <div ref={el} className="map-canvas" />
+      <SiteWarning />
+    </div>
+  );
+}
+
+/** Banner over the map when the drawn plot sits on existing buildings. */
+function SiteWarning() {
+  const b = useStore((s) => s.siteBuildings);
+  const drawing = useStore((s) => s.drawing);
+  const key = JSON.stringify(b);
+  const [closed, setClosed] = useState('');
+  if (!b || drawing || (!b.cut && !b.inside) || closed === key) return null;
+  return (
+    <div className={`site-warning${b.cut ? ' strong' : ''}`} role="alert">
+      <span className="icon">⚠</span>
+      <div>{siteWarningText(b).map((t, i) => <p key={i}>{t}</p>)}</div>
+      <button aria-label="Dismiss warning" onClick={() => setClosed(key)}>×</button>
+    </div>
+  );
 }
 
 /**
@@ -330,21 +396,46 @@ function loadPlot(draw: TerraDraw, ring: LngLat[]) {
   if (ok) draw.selectFeature(ok.id!);
 }
 
-/** Hide context buildings whose footprint centre falls inside the plot (they are being replaced). */
+/**
+ * Hide context buildings whose footprint centre falls inside the plot (they are being replaced),
+ * and report what the plot sits on: buildings wholly inside, and buildings the boundary cuts through.
+ */
 function hideBuildingsInPlot(map: MLMap, ring: LngLat[]) {
   if (!map.getLayer('building-3d')) return;
   const proj = makeProjection(ring[0]);
   const local = ring.map(proj.fwd);
-  const ids = new Set<string | number>();
+  const plot = ringToMp(cleanRing(local));
+  // a building can come back as several tile-clipped pieces: group by id
+  const pieces = new globalThis.Map<string | number, Ring[]>();
   for (const f of map.querySourceFeatures('openmaptiles', { sourceLayer: 'building' })) {
     if (f.id === undefined) continue;
     const g = f.geometry;
-    const coords = g.type === 'Polygon' ? g.coordinates[0] : g.type === 'MultiPolygon' ? g.coordinates[0][0] : null;
-    if (!coords) continue;
-    const c = coords.reduce((a, p) => [a[0] + p[0] / coords.length, a[1] + p[1] / coords.length], [0, 0]);
-    if (pointInRing(proj.fwd(c as LngLat), local)) ids.add(f.id);
+    const polys = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
+    for (const p of polys) {
+      const r = p[0].slice(0, -1).map((c) => proj.fwd(c as LngLat));
+      if (r.length < 3) continue;
+      if (!pieces.has(f.id)) pieces.set(f.id, []);
+      pieces.get(f.id)!.push(r);
+    }
+  }
+  const ids = new Set<string | number>();
+  const stats = { inside: 0, insideArea: 0, cut: 0, cutArea: 0 };
+  for (const [id, rings] of pieces) {
+    const bld = union(rings.map((r) => ({ outer: cleanRing(r), holes: [] })));
+    const a = mpArea(bld);
+    if (a < 4) continue;
+    const ov = mpArea(intersect(bld, plot));
+    const frac = ov / a;
+    const c = rings[0].reduce((s, p) => ({ x: s.x + p.x / rings[0].length, y: s.y + p.y / rings[0].length }), { x: 0, y: 0 });
+    if (pointInRing(c, local)) ids.add(id);
+    // OSM footprints are ±1 m, so ignore slivers along a shared wall
+    if (frac >= 0.85) { stats.inside++; stats.insideArea += a; }
+    else if (frac >= 0.1 && ov >= 8) { stats.cut++; stats.cutArea += ov; }
   }
   const base = ['!', ['has', 'hide_3d']];
   const filter = ids.size ? ['all', base, ['!', ['in', ['id'], ['literal', [...ids]]]]] : base;
   map.setFilter('building-3d', filter as maplibregl.FilterSpecification);
+  stats.insideArea = Math.round(stats.insideArea);
+  stats.cutArea = Math.round(stats.cutArea);
+  useStore.getState().setSiteBuildings(pieces.size ? stats : null);
 }

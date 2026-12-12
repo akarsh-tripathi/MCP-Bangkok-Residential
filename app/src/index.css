@@ -18,6 +18,21 @@ button, input, select { font: inherit; color: inherit; }
 
 .app { display: grid; grid-template-columns: 1fr 440px; height: 100vh; position: relative; }
 .map { position: relative; min-height: 0; }
+.map > .map-canvas { position: absolute; inset: 0; } /* beats .maplibregl-map { position: relative } */
+.map-tip { position: absolute; left: 0; top: 0; display: none; pointer-events: none; z-index: 5; max-width: 240px;
+  background: rgba(28,28,28,0.92); color: #fff; font-size: 12px; line-height: 1.4; padding: 6px 9px; border-radius: 6px;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.25); }
+.map-tip b { display: block; font-weight: 600; margin-bottom: 1px; color: #ffd8c2; }
+.site-warning { position: absolute; top: 12px; left: 64px; right: 64px; margin: 0 auto; max-width: 560px; z-index: 4;
+  display: flex; gap: 10px; align-items: flex-start; background: #fff8e6; border: 1px solid #e9c46a; color: #5c4400;
+  border-radius: 8px; padding: 8px 10px; font-size: 12.5px; line-height: 1.4; box-shadow: 0 2px 8px rgba(0,0,0,0.12); }
+.site-warning.strong { background: #fff1ec; border-color: #e8590c; color: #7a2a05; }
+.site-warning p { margin: 0 0 3px; }
+.site-warning p:last-child { margin-bottom: 0; }
+.site-warning .icon { font-size: 15px; line-height: 1.2; }
+.site-warning button { margin-left: auto; border: 0; background: none; font-size: 17px; line-height: 1; cursor: pointer; color: inherit; padding: 0 2px; }
+.hint.warn { color: #7a2a05; background: #fff1ec; border-left: 3px solid #e8590c; padding: 5px 8px; border-radius: 4px; }
+.hint.warn.soft { color: #5c4400; background: #fff8e6; border-left-color: #e9c46a; }
 .panel { overflow-y: auto; background: var(--bg); border-left: 1px solid var(--line); }
 .panel header { padding: 18px 20px 12px; border-bottom: 1px solid var(--line); background: #fff; position: sticky; top: 0; z-index: 2; }
 .brand { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
@@ -93,6 +108,7 @@ table { width: 100%; border-collapse: collapse; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
 
 @media (max-width: 900px) {
+  .site-warning { top: auto; bottom: 30px; left: 10px; right: 10px; }
   .app { grid-template-columns: 1fr; grid-template-rows: 55vh 1fr; }
   .panel { border-left: 0; border-top: 1px solid var(--line); }
   .legend { bottom: auto; top: 10px; left: auto; right: 10px; flex-wrap: wrap; max-width: 60%; }

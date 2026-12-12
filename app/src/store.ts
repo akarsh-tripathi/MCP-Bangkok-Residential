@@ -2,6 +2,9 @@ import { create } from 'zustand';
 import type { LngLat } from './core/geo';
 import type { BuildingType } from './core/engine';
 
+/** Existing OSM buildings under the drawn plot. */
+export type SiteBuildings = { inside: number; insideArea: number; cut: number; cutArea: number };
+
 export type RoadInfo = { name: string; cls: string; dist: number; width: number } | null;
 
 type State = {
@@ -15,6 +18,8 @@ type State = {
   design: number;
   showEnvelope: boolean;
   drawing: boolean;
+  siteBuildings: SiteBuildings | null;
+  setSiteBuildings: (b: SiteBuildings | null) => void;
   setRing: (r: LngLat[]) => void;
   setRoadEdge: (i: number) => void;
   setW: (w: number) => void;
@@ -47,6 +52,8 @@ export const useStore = create<State>((set) => ({
   design: 0,
   showEnvelope: true,
   drawing: false,
+  siteBuildings: null,
+  setSiteBuildings: (siteBuildings) => set((s) => (JSON.stringify(s.siteBuildings) === JSON.stringify(siteBuildings) ? s : { siteBuildings })),
   setRing: (ring) => set((s) => ({ ring, roadEdge: Math.min(s.roadEdge, ring.length - 1) })),
   setRoadEdge: (roadEdge) => set({ roadEdge, roadManual: true }),
   setW: (W) => set({ W: Math.max(1, Math.min(100, W || 1)), roadManual: true }),
@@ -59,3 +66,11 @@ export const useStore = create<State>((set) => ({
   setDrawing: (drawing) => set({ drawing }),
   resetAuto: () => set({ roadManual: false }),
 }));
+
+export function siteWarningText(b: SiteBuildings): string[] {
+  const out: string[] = [];
+  const pl = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  if (b.cut) out.push(`The plot boundary cuts through ${pl(b.cut, 'existing building')} (${b.cutArea.toLocaleString()} m² of ${b.cut === 1 ? 'it' : 'them'} inside the plot). Lot lines usually follow walls or fences, so check the outline against the title deed.`);
+  if (b.inside) out.push(`${pl(b.inside, 'existing building')} (${b.insideArea.toLocaleString()} m²) stand${b.inside === 1 ? 's' : ''} on this plot. The designs assume ${b.inside === 1 ? 'it is' : 'they are'} demolished.`);
+  return out;
+}

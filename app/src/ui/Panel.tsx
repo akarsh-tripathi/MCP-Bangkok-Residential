@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useStore } from '../store';
+import { useStore, siteWarningText } from '../store';
 import { BUILDING_TYPES, type Analysis, type Design, type Floor } from '../core/engine';
 import { ZONES, CITE, DOCS, ASSUMPTIONS, type CiteKey, type Citation } from '../core/rules';
 
@@ -50,6 +50,8 @@ function Inputs({ analysis }: { analysis: Analysis }) {
         </div>
         <button className="ghost" onClick={() => s.setDrawing(!s.drawing)}>{s.drawing ? 'Cancel' : 'Redraw'}</button>
       </div>
+      {!s.drawing && s.siteBuildings && (s.siteBuildings.cut > 0 || s.siteBuildings.inside > 0) &&
+        siteWarningText(s.siteBuildings).map((t, i) => <p key={i} className={`hint warn${s.siteBuildings!.cut && i === 0 ? '' : ' soft'}`}>⚠ {t}</p>)}
       {s.drawing && <p className="hint strong">Click on the map to place corners; click the first corner to close the plot.</p>}
       {!s.drawing && (
         <ul className="hint edit">
